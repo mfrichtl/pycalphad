@@ -1,19 +1,141 @@
-What's New
-==========
+Release Notes
+=============
 
-0.11.1 (2025-05-21)
+0.12.0 (2026-11-09)
 -------------------
 
-This is maintenance and bugfix release that addresses several dependency-related regressions and fixes related to new features introduced in 0.11.
+PyCalphad 0.12 contains a substantial number of features, fixes, and performance improvements.
+We've expanded support for database parsing and more modern models, and corrected several model implementation bugs.
+Normal paths through the code should be about 50% faster, with larger gains in multi-component systems and fewer failures overall.
 
-* MAINT: Support Python version 3.13, drop support for Python 3.9; test and dependency fixes (:issue:`602`)
+This release contains one breaking change: model contributions must now return their energies per mole of formula units, rather than per mole of atoms.
+
+We have a number of new contributors to welcome and thank for their contributions to this exciting release:
+
+* `@sapunyangkut <https://github.com/sapunyangkut>`_
+* `@Zhyrek <https://github.com/Zhyrek>`_
+* `@sorkins <https://github.com/sorkins>`_
+* `@mts42 <https://github.com/mts42>`_
+* `@dwonshin <https://github.com/dwonshin>`_
+* `@TanjaKovacevic <https://github.com/TanjaKovacevic>`_
+
+Features
+^^^^^^^^
+* Performance improvements:
+
+  * Finding starting points (:issue:`758`, :issue:`725`)
+  * Running the Newton refinement solver (:issue:`758`)
+  * Avoid sorting all samples in mapping global minimum checks (:issue:`740`)
+  * Raise the ``build_functions`` cache limit to prevent rebuilding ``PhaseRecord`` objects (:issue:`741`)
+
+* Merge ``BinaryStrategy`` and ``TernaryStrategy`` into ``TielineStrategy`` (:issue:`722`). ``TielineStrategy`` and ``IsoplethStrategy`` now generically support the cases where tie-lines are in and out of the plane of the mapping calculation, respectively. Mapping still supports only 2D axes for now.
+* Explicit support for unary P/T diagrams in ``TielineStrategy`` (:issue:`722`)
+* Expanded TDB support (``DIFFUSION``, ``LNTHETA``, ``LNTHETAF``, ``VB``, and the status bit form of ``NEVER_DISORDER``) and parsing of TDB syntax that is not used by PyCalphad (``COMPOSITION_SETS``, ``MAJOR_CONSTITUENT``, ``FRACTION_LIMITS``) (:issue:`720`, :issue:`723`)
+* Better error messages when setting ratio conditions of nonexistent elements (:issue:`761`)
+
+Fixes
+^^^^^
+* Fix several model implementation issues:
+
+  * Ionic liquids: correct cation-neutral ionic-liquid interactions (:issue:`730`)
+  * Fix Xiong magnetic energy for non-positive magnetic moments (:issue:`752`)
+  * Fix ``Model.shift_reference_state`` for species constituents (:issue:`755`)
+
+* Mapping correctness improvements:
+
+  * Handle plotting without tie-line data (:issue:`718`)
+  * Fix mapping with custom Gibbs energy (:issue:`727`)
+  * A number of correctness improvements in binary phase diagram mapping that remove duplicate work, miss fewer phase regions, and prevent extraneous lines (:issue:`722`)
+
+* Numerical correctness fixes:
+
+  * Solver convergence was sometimes erroneously declared before all composition set internal degrees of freedom stopped changing (:issue:`716`)
+  * Solver convergence criteria for mass residuals were tuned and fixed to better handle linear combination conditions (:issue:`716`)
+  * Add second derivative (Hessian) contributions to the phase matrix for moles of elements (affected ionic liquids, whose moles are non-linear with respect to site fractions) (:issue:`716`)
+  * Fix Jansson derivatives for phases where one mole of atoms is not also one mole of formula units (:issue:`737`)
+  * Fix crash in solver for large systems due to wrong ``iwork`` (:issue:`747`)
+  * Fix sampling of (non-ionic-liquid) phases that had charged constituents that changed their alphabetical sorting order (:issue:`719`)
+  * Prevent (non-ionic-liquid) phases with charged constituents that are charge neutral by construction from contributing internal charge constraints that make their phase matrix rank deficient (:issue:`710`)
+
+* Fix ratio condition denominators when conditions are not in sorted order (:issue:`761`)
+
+Documentation
+^^^^^^^^^^^^^
+* Update installation guide for project- vs. environment-based workflows, similar to the NumPy and SciPy installation docs (:issue:`759`)
+* Add Reference section to documentation (:issue:`709`)
+* Documentation reorganization (:issue:`689`)
+
+Maintenance
+^^^^^^^^^^^
+* **BREAKING**: Refactor ``Model.ast`` to be in formula units (:issue:`724`)
+* Remove deprecated ``generate_dof`` helper utility and deprecate legacy (non-mapping) phase diagram plotting code (:issue:`763`)
+* Dependencies:
+
+  * Fix NumPy 2.5 shape deprecations (:issue:`702`)
+  * Support SymEngine 0.15 and later, skipping the buggy 0.14.x series (:issue:`756`). Big thanks to the SymEngine team!
+  * Support Python 3.14 and 3.15 (:issue:`756`)
+
+* Fix uv cache-key globs to the pycalphad package so the code is rebuilt when Cython files change (:issue:`749`)
+
+0.11.2 (2026-06-05)
+-------------------
+
+This release contains several features, bug fixes, and centralization of examples from other documentation sources.
+We also switch the reccomended build tools and package manager for development to `uv <https://docs.astral.sh/uv/>`_.
+
+We'd like to welcome and thank the new contributors that made it in to this release!
+
+* `@disouzam <https://github.com/disouzam>`_
+* `@jat255 <https://github.com/jat255>`_
+* `@n-takumasa <https://github.com/n-takumasa>`_
+* `@daniel-sintef <https://github.com/daniel-sintef>`_
+* `@adityamoolya <https://github.com/adityamoolya>`_
+
+Features
+^^^^^^^^
+* ENH: Support the never disorder paritioned model often used for topologically close-packed phases (:issue:`651`)
+* ENH/FIX: Add unit support to mapping (:issue:`678`)
+* ENH: Add support for Modified Quasichemical Model reciprocal interaction parameters (:issue:`667`)
+* ENH: Refactor ``eqplot``to use ``_axis_label`` with ``mapping.plotting.get_label`` (:issue:`677`)
+
+Fixes
+^^^^^
+* FIX: Cache ``StateVariable`` objects to mitigate memory leak (:issue:`656`)
+* FIX: phase filtering for order/disorder models with unmatched consituents (:issue:`548`)
+* FIX: raise ``ConditionError`` in ``calculate()`` when there are missing state variables (:issue:`681`)
+* MAINT: Upgrade to pyparsing v3 pep-8 API (:issue:`646`)
+* MAINT: Suppress pint unit redefinition warnings (:issue:`650`)
+* MAINT: Database object typing (:issue:`634`)
+* FIX: global min check on invariant calculations in binary and ternary mapping (:issue:`639`)
+* FIX: Fix constraint violation in Hit & Run sampler (:issue:`679`)
+* FIX: fix an infinite loop in mapping caused by cycles (:issue:`676`)
+
+Documentation
+^^^^^^^^^^^^^
+* DOC: Add examples from cookbook and workshop content, including more ``Workspace`` examples, high-throughput calculations examples, and updates to mapping examples (:issue:`673`, :issue:`672`, :issue:`680`)
+* DOC: Example documentation cleanups (:issue:`657`, :issue:`669`, :issue:`668`)
+
+Build tools
+^^^^^^^^^^^
+* MAINT: Transition setup.py to pyproject.toml and use uv in CI (:issue:`633`)
+* FIX/CI: Support installing from Git URLs (:issue:`683`)
+
+0.11.1 (2025-10-22)
+-------------------
+
+This is a maintenance and bugfix release that addresses several dependency-related regressions and fixes related to new features introduced in 0.11.
+
+* MAINT: Support Python version 3.13, drop support for Python 3.9 and 3.10; test and dependency fixes mitigating CI instabilities (:issue:`602`, :issue:`622`)
+* ENH: Improve minimizer convergence behavior and correctness (:issue:`605`)
+* FIX: Improve correctness and usage of the stepping and mapping functions, including usability improvements for automatic starting point generation (:issue:`564`)
 * FIX: Fix incorrect implementation of recriprocal Redlich-Kister interaction parameters (:issue:`581`).
 * FIX: Fix ``IsolatedPhase`` chemical potentials to correctly refer to the constrainted, isolated phase state rather than the equilibrium state (:issue:`595`).
 * FIX: Correct the implemententation of Jansson derivatives in multi-component cases with composition denominators (:issue:`595`).
 * FIX: Mitigate an issue where SymEngine expression that contain complex numbers can fail to lambdifying (:issue:`599`).
 * FIX: Regression in handling TDB parsing errors caused by ``ParseException`` changes in pyparsing 3.2.0 (:issue:`584`).
 * FIX: Allow creating empty ``Workspace`` creation (without a ``Database`` object) (:issue:`563`).
-
+* FIX: Fix ``_compute_phase_values`` adding a point with garbage data when the size of feasible ``points`` is zero. (:issue:`627`)
+* FIX: Avoid ``ZeroDivisionError`` on converting units (:issue:`615`)
 
 0.11.0 (2024-08-09)
 -------------------

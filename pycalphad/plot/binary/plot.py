@@ -4,13 +4,19 @@ function `binplot` for users to plot binary phase diagrams with a similar API
 as `equilibrium`.
 """
 
+try:
+    # needs Python 3.13+
+    from warnings import deprecated
+except ImportError:
+    from typing_extensions import deprecated
 import pycalphad.variables as v
 import matplotlib.pyplot as plt
-from pycalphad.plot.eqplot import _axis_label
+from pycalphad.mapping.plotting import get_label
 from pycalphad.plot.utils import phase_legend
 from .map import map_binary
 
 
+@deprecated("plot_boundaries is deprecated. Use `pycalphad.mapping.plot_binary` instead.")
 def plot_boundaries(zpf_boundary_sets, tielines=True, tieline_color=(0, 1, 0, 1), scatter=True, legend_generator=phase_legend, ax=None, gridlines=False):
     """
     Plot a set of ZPFBoundarySets
@@ -62,8 +68,8 @@ def plot_boundaries(zpf_boundary_sets, tielines=True, tieline_color=(0, 1, 0, 1)
     ax.grid(True)
     plot_title = '-'.join([component for component in sorted(zpf_boundary_sets.components) if component != 'VA'])
     ax.set_title(plot_title, fontsize=20)
-    ax.set_xlabel(_axis_label(zpf_boundary_sets.indep_comp_cond), labelpad=15, fontsize=20)
-    ax.set_ylabel(_axis_label(v.T), fontsize=20)
+    ax.set_xlabel(get_label(zpf_boundary_sets.indep_comp_cond), labelpad=15, fontsize=20)
+    ax.set_ylabel(get_label(v.T), fontsize=20)
     ax.set_xlim(0, 1)
     # autoscale needs to be used in case boundaries are plotted as lines because
     # only plotting line collections will not rescale the axes
@@ -72,6 +78,7 @@ def plot_boundaries(zpf_boundary_sets, tielines=True, tieline_color=(0, 1, 0, 1)
     return ax
 
 
+@deprecated("pycalphad.plot.binary.binplot is deprecated. Use `pycalphad.binplot` instead.")
 def binplot(database, components, phases, conditions, plot_kwargs=None, **map_kwargs):
     """
     Calculate the binary isobaric phase diagram.

@@ -30,6 +30,7 @@ class Solver(SolverBase):
     def __init__(self, verbose=False, remove_metastable=True, **options):
         self.verbose = verbose
         self.remove_metastable = remove_metastable
+        self.options = options
 
 
     def get_system_spec(self, composition_sets, conditions):
@@ -67,10 +68,12 @@ class Solver(SolverBase):
             if len(phase_local_conditions) > 0:
                 compset.set_local_conditions(phase_local_conditions)
         for cond, value in conditions.items():
+            # values should all be scalar floats
+            value = float(np.asarray(value).flat[0])
             if isinstance(cond, MoleFraction) and cond.phase_name is None:
                 el = str(cond)[2:]
                 el_idx = list(nonvacant_elements).index(el)
-                prescribed_mole_fraction_rhs.append(np.asarray(value).flat[0])
+                prescribed_mole_fraction_rhs.append(value)
                 coefs = np.zeros(num_components)
                 coefs[el_idx] = 1.0
                 prescribed_mole_fraction_coefficients.append(coefs)
@@ -98,18 +101,17 @@ class Solver(SolverBase):
                     if symbol == 1:
                         constant = coef
                         continue
-                    el = str(symbol)[2:]
-                    el_idx = list(nonvacant_elements).index(el)
+                    el_idx = list(nonvacant_elements).index(str(symbol.species))
                     coefs[el_idx] = coef
                 if cond.denominator == 1:
-                    prescribed_mole_fraction_rhs.append(float(value) - float(constant))
+                    prescribed_mole_fraction_rhs.append(value - float(constant))
                 else:
                     # Adjust coefficients to account for molar ratio
                     prescribed_mole_fraction_rhs.append(-float(constant))
-                    denominator_idx = cond.symbols.index(cond.denominator)
-                    coefs[denominator_idx] -= float(value)
+                    denominator_idx = list(nonvacant_elements).index(str(cond.denominator.species))
+                    coefs[denominator_idx] -= value
                 prescribed_mole_fraction_coefficients.append(coefs)
-        prescribed_mole_fraction_coefficients = np.atleast_2d(prescribed_mole_fraction_coefficients)
+        prescribed_mole_fraction_coefficients = np.array(prescribed_mole_fraction_coefficients).reshape(-1, num_components)
         prescribed_mole_fraction_rhs = np.array(prescribed_mole_fraction_rhs)
         prescribed_system_amount = conditions.get('N', 1.0)
         fixed_chemical_potential_indices = np.array([nonvacant_elements.index(str(key)[3:]) for key in conditions.keys() if str(key).startswith('MU_')], dtype=np.int32)
@@ -129,7 +131,9 @@ class Solver(SolverBase):
                                    prescribed_mole_fraction_rhs,
                                    free_chemical_potential_indices, free_statevar_indices,
                                    fixed_chemical_potential_indices, fixed_statevar_indices,
-                                   fixed_stable_compset_indices)
+                                   fixed_stable_compset_indices,
+                                   debugging_output=self.options.get("debugging_output", False)
+                                   )
         return spec
 
     @staticmethod
@@ -158,10 +162,12 @@ class Solver(SolverBase):
         SolverResult
 
         """
+        if self.verbose:
+            print(f"Solver: Attempting to solve system at conditions {conditions} with starting point: {composition_sets}")
         spec = self.get_system_spec(composition_sets, conditions)
         self._fix_state_variables_in_compsets(composition_sets, conditions)
         state = spec.get_new_state(composition_sets)
-        converged = spec.run_loop(state, 1000)
+        converged = spec.run_loop(state, self.options.get("max_iterations", 1000))
 
         if self.remove_metastable:
             phase_idx = 0
@@ -186,6 +192,9 @@ class Solver(SolverBase):
         chemical_potentials = np.array(state.chemical_potentials)
 
         if self.verbose:
-            print('Chemical Potentials', chemical_potentials)
-            print(np.asarray(x))
+            soln_desc = f"Chemical Potentials: {np.round(chemical_potentials, 5).tolist()}; Composition Sets: {composition_sets}"
+            if converged:
+                print(f"Solver: (converged in {state.iteration+1} iterations): {soln_desc}", )
+            else:
+                print(f"Solver: (not converged): {soln_desc}", )
         return SolverResult(converged=converged, x=x, chemical_potentials=chemical_potentials)

@@ -20,10 +20,10 @@ Simple checks
     simple_check_change_in_phases
     simple_check_global_min
 
-    These quickly check a step result and returns 
+    These quickly check a step result and returns
     a bool whether the step result is valid or not
 
-    These are intended for exit/direction finding, where we just need to know if 
+    These are intended for exit/direction finding, where we just need to know if
     an exit/direction is valid
 
 Normal checks
@@ -32,11 +32,26 @@ Normal checks
     check_change_in_phases
     check_global_min
     check_similar_phase_composition
+    check_degenerate_tieline
 
     These will check whether the step result is valid or
     if not valid, then will modify the zpf line or create
     a new node
 """
+
+def _degenerate_zero_width_tieline(comp_sets: list[CompositionSet], tol: float = 1e-7):
+    """
+    Returns True if multiple composition sets all have (nearly) the same composition, within tol in mole fraction
+
+    Unary systems are exempt, since phases coexist along univariant lines
+    """
+    if len(comp_sets) < 2:
+        return False
+    if len(comp_sets[0].X) < 2:
+        return False
+    comps = np.array([np.asarray(cs.X) for cs in comp_sets])
+    width = np.amax(np.amax(comps, axis=0) - np.amin(comps, axis=0))
+    return width < tol
 
 def simple_check_valid_point(step_results: tuple[Point, list[CompositionSet]], **kwargs):
     """
@@ -46,7 +61,7 @@ def simple_check_valid_point(step_results: tuple[Point, list[CompositionSet]], *
     ----------
     step_results : [Point, [CompositionSet]]
         Results from zpf_equilibrium.update_equilibrium_with_new_conditions
-    
+
     Returns
     -------
     bool whether step result is valid or not (None)
@@ -64,7 +79,7 @@ def simple_check_change_in_phases(step_results: tuple[Point, list[CompositionSet
     ----------
     step_results : [Point, [CompositionSet]]
         Results from zpf_equilibrium.update_equilibrium_with_new_conditions
-    
+
     Returns
     -------
     bool whether step result resulted in a phase change
@@ -87,7 +102,7 @@ def simple_check_global_min(step_results: tuple[Point, list[CompositionSet]], **
     ----------
     step_results : [Point, [CompositionSet]]
         Results from zpf_equilibrium.update_equilibrium_with_new_conditions
-    
+
     Returns
     -------
     bool whether step result is global min or not
@@ -152,11 +167,11 @@ def _check_axis_values_within_limit(new_point_vars: dict[v.StateVariable, float]
           rather than from the global conditions
 
     NOTE: There were some issues before with X-C systems where a zpf line containing
-          graphite and another stoichiometric phase would stop midway due to the 
+          graphite and another stoichiometric phase would stop midway due to the
           composition of graphite being at X(C)=1
 
-          Adding an offset to slightly extend the axis limits seems to help this issue. 
-          Local tests with the Bengt mpea-05 database on all X-C systems (X = Al, Co, Cr, Fe, Ni, Mn) 
+          Adding an offset to slightly extend the axis limits seems to help this issue.
+          Local tests with the Bengt mpea-05 database on all X-C systems (X = Al, Co, Cr, Fe, Ni, Mn)
           appears to have to have all zpf lines correctly present
 
           I will also justify this offset with the following:
@@ -289,7 +304,7 @@ def check_change_in_phases(zpf_line: ZPFLine, step_results: tuple[Point, list[Co
     -------
     new_node : Node
         Node from step_results if there is a change in phases
-    
+
     or
 
     None : if step_results does not result in a change in phase
@@ -361,7 +376,7 @@ def check_global_min(zpf_line: ZPFLine, step_results: tuple[Point, list[Composit
     -------
     new_node : Node
         Node from step_results if global min is found
-    
+
     or
 
     None : if step_results is still global min
@@ -443,4 +458,78 @@ def check_similar_phase_composition(zpf_line: ZPFLine, step_results: tuple[Point
                 zpf_line.status = ZPFState.REACHED_LIMIT
                 _log.info(f"Two composition sets have the same composition. Ending ZPF line. {comp_sets[i]} = {comp_sets[j]}")
                 return None
+    return None
+
+def check_degenerate_tieline(zpf_line: ZPFLine, step_results: tuple[Point, list[CompositionSet]], axis_data: Mapping, **kwargs):
+    """
+    Ends the zpf line if its tie-line has collapsed to zero width at a fixed composition
+    (e.g. along a pure-element edge above the melting point)
+
+    2 possible outcomes
+        a) Distinct compositions, or composition still advancing -> pass
+        b) Zero-width tie-line pinned in composition -> end zpf line gracefully
+    """
+    if step_results is None:
+        return None
+
+    new_point, orig_cs = step_results
+    if _degenerate_zero_width_tieline(new_point.stable_composition_sets):
+        # A real boundary crossing a congruent extremum keeps advancing in composition
+        axis_vars = axis_data["axis_vars"]
+        normalize_factor = kwargs.get("normalize_factor", {av: 1 for av in axis_vars})
+        composition_axes = [av for av in axis_vars if isinstance(av, v.MoleFraction)]
+        prev_point = zpf_line.points[-1]
+        movement = [np.squeeze(np.abs(new_point.get_property(av) - prev_point.get_property(av)) / normalize_factor[av]) for av in composition_axes]
+        step = zpf_line.current_delta / axis_data["axis_delta"][zpf_line.axis_var]
+        pinned = len(movement) == 0 or np.amax(movement) < 0.25 * step
+        if pinned:
+            zpf_line.status = ZPFState.REACHED_LIMIT
+            _log.info(f"All composition sets of {new_point.stable_phases} have the same composition (zero-width tie-line). Ending ZPF line.")
+        else:
+            _log.info(f"Zero-width tie-line at {new_point.stable_phases} but composition is still advancing (crossing a congruent extremum). Continuing ZPF line.")
+    return None
+
+def check_circular_loop(zpf_line: ZPFLine, step_results: tuple[Point, list[CompositionSet]], axis_data: Mapping, **kwargs):
+    """
+    If the composition of the new result loops back to beginning of ZPF line, then
+    we are likely in a loop. One case where this may occur is in ternary systems
+    with a two-phase equilibria between a high melting point phase and liquid
+
+    This stops the zpf line if the distance from the step result to the first point
+    is smaller than the distance to the previous point. The only times this should
+    occur is if the zpf line rapidly switched directions or if it loops in on itself
+
+    Distances are normalized by each axis step so that one axis does not dominate
+
+    Parameters
+    ----------
+    zpf_line : ZPFLine
+        ZPFLine that the point is stepping in
+    step_results : [Point, [CompositionSet]]
+        Results from zpf_equilibrium.update_equilibrium_with_new_conditions
+    axis_data : dict
+        Axis variable data from a map strategy class
+
+    Returns
+    -------
+    None : this check does not attempt to make a new node
+    However, the zpf line will end if this check fails
+    """
+    if len(zpf_line.points) < 2:
+        return None
+
+    axis_vars = axis_data["axis_vars"]
+    normalize_factor = kwargs.get("normalize_factor", {av: 1 for av in axis_vars})
+    x_curr = np.array([step_results[0].get_property(var) / normalize_factor[var] for var in axis_vars])
+    x_first = np.array([zpf_line.points[0].get_property(var) / normalize_factor[var] for var in axis_vars])
+    x_prev = np.array([zpf_line.points[-1].get_property(var) / normalize_factor[var] for var in axis_vars])
+    vfirst = x_first - x_curr
+    vprev = x_curr - x_prev
+    dist_first = np.sqrt(np.sum(vfirst**2))
+    dist_prev = np.sqrt(np.sum(vprev**2))
+    # if distance to first point is smaller than to previous point, then stop zpf line
+    if dist_first < dist_prev:
+        _log.info(f"ZPF line looped back near its first point (normalized distance to first {dist_first:.3g} < distance to previous {dist_prev:.3g}). Ending ZPF line.")
+        zpf_line.status = ZPFState.REACHED_LIMIT
+
     return None

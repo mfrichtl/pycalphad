@@ -5,6 +5,7 @@ Classes and constants for representing thermodynamic variables.
 
 from typing import Optional
 from symengine import Float, Symbol
+from pycalphad.core.cache import lru_cache
 from pycalphad.io.grammar import parse_chemical_formula
 from pycalphad.property_framework.types import JanssonDerivativeDeltas
 from pycalphad.core.minimizer import site_fraction_differential, state_variable_differential, \
@@ -75,7 +76,7 @@ class Component(object):
         return not self.__eq__(other)
 
     def __lt__(self, other):
-        return self.name < other.name
+        return self.escaped_name < other.escaped_name
 
     def __str__(self):
         return self.name
@@ -174,7 +175,8 @@ class Species(object):
         return not self.__eq__(other)
 
     def __lt__(self, other):
-        return self.name < other.name
+        # escaped_name to match sorting order of SiteFraction objects
+        return self.escaped_name < other.escaped_name
 
     def __str__(self):
         return self.name
@@ -275,6 +277,10 @@ class StateVariable(Symbol):
     implementation_units = ''
     display_units = ''
 
+    @lru_cache(maxsize=10000)
+    def __new__(cls, *args, **kwargs):
+        return super().__new__(cls, *args, **kwargs)
+
     @property
     def display_name(self):
         return self.name
@@ -356,6 +362,20 @@ class StateVariable(Symbol):
     def __reduce__(self):
         return self.__class__, (self.name,)
 
+    @classmethod
+    @lru_cache(maxsize=10000)
+    def _with_display_units(cls, args, display_units):
+        "Shared display_units variant, so unit overrides don't allocate each time; StateVariable objects are never freed (gh-656)"
+        newobj = copy(cls(*args))
+        newobj.display_units = display_units
+        return newobj
+
+    def __reduce_ex__(self, protocol):
+        cls, args = self.__reduce__()
+        if 'display_units' in self.__dict__:
+            return cls._with_display_units, (args, self.display_units)
+        return cls, args
+
     def __eq__(self, other):
         """Two species are the same if their names are the same."""
         if isinstance(other, self.__class__):
@@ -371,9 +391,47 @@ class StateVariable(Symbol):
 
     def __getitem__(self, new_units: str) -> "StateVariable":
         "Get StateVariable with different display units"
+        cls, args = self.__reduce__()
+        if self.__dict__ == cls(*args).__dict__:
+            return cls._with_display_units(args, new_units)
         newobj = copy(self)
         newobj.display_units = new_units
         return newobj
+
+    __iter__ = None  # gh-547
+
+    def __copy__(self):
+        """Create a shallow copy that bypasses the __new__ cache.
+
+        This is necessary because @lru_cache on __new__ would otherwise
+        return the same cached object, causing mutations on the 'copy'
+        to affect the original.
+        """
+        # Access the uncached __new__ via the __wrapped__ attribute
+        # that lru_cache provides
+        cls = self.__class__
+        wrapped_new = cls.__new__.__wrapped__
+
+        # Get the args needed to reconstruct this object from __reduce__
+        reduce_result = self.__reduce__()
+        _, args = reduce_result[0], reduce_result[1]
+
+        # Create new object bypassing the cache
+        newobj = wrapped_new(cls, *args)
+
+        # Run __init__ to set up instance attributes
+        newobj.__init__(*args)
+
+        # Copy any instance-level attribute overrides (like display_units)
+        # StateVariable subclasses may have __dict__ even though Symbol uses __slots__
+        if hasattr(self, '__dict__'):
+            newobj.__dict__.update(self.__dict__)
+
+        return newobj
+
+    def __deepcopy__(self, memo):
+        # StateVariable objects are never freed (gh-656), so deepcopy must not allocate. Use copy to mutate.
+        return self
 
 class SiteFraction(StateVariable):
     """
@@ -483,6 +541,9 @@ class PhaseFraction(StateVariable):
     def expand_wildcard(self, phase_names):
         return [self.__class__(phase_name) for phase_name in phase_names]
 
+    def __reduce__(self):
+        return self.__class__, (self.phase_name,)
+
     def _latex(self, printer=None):
         "LaTeX representation."
         #pylint: disable=E1101
@@ -572,12 +633,8 @@ class MoleFraction(StateVariable):
 
         # Sundman et al, 2015, Eq. 73
         jansson_derivative = np.nan
-        for idx, compset in enumerate(compsets):
-            if compset.NP == 0 and not (compset.fixed):
-                continue
+        for idx, compset in self.filtered(compsets):
             func_value = self.compute_per_phase_property(compset, cur_conds)
-            if np.isnan(func_value):
-                continue
             if np.isnan(jansson_derivative):
                 jansson_derivative = 0.0
             grad_value = grad_values[idx]
@@ -650,6 +707,17 @@ class MassFraction(StateVariable):
         super().__init__(varname)
         self.phase_name = phase_name
         self.species = species
+
+    def expand_wildcard(self, phase_names=None, components=None):
+        if phase_names is not None:
+            return [self.__class__(phase_name, self.species) for phase_name in phase_names]
+        elif components is not None:
+            if self.phase_name is None:
+                return [self.__class__(comp) for comp in components]
+            else:
+                return [self.__class__(self.phase_name, comp) for comp in components]
+        else:
+            raise ValueError('Both phase_names and components are None')
 
     def compute_property(self, compsets, cur_conds, chemical_potentials):
         result = np.atleast_1d(np.zeros(self.shape))
@@ -833,6 +901,9 @@ class ChemicalPotential(StateVariable):
         return JanssonDerivativeDeltas(delta_chemical_potentials=delta_chemical_potentials, delta_statevars=delta_statevars,
                                    delta_phase_amounts=delta_phase_amounts, delta_sitefracs=compsets_delta_sitefracs,
                                    delta_parameters=None)
+
+    def __reduce__(self):
+        return self.__class__, (self.species,)
 
     def _latex(self, printer=None):
         "LaTeX representation."
